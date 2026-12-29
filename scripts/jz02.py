@@ -28,6 +28,26 @@ def check_target(config):
         raise ValueError("机型与 JZ02 V10 配置不符，停止添加可选组件")
 
 
+def check_image_target(config):
+    check_target(config)
+    lines = config.splitlines()
+    for expected in ('CONFIG_TARGET_ARCH_PACKAGES="aarch64_generic"', 'CONFIG_PACKAGE_opkg=y'):
+        if expected not in lines:
+            raise ValueError(f"JZ02 V10 需要 {expected}，当前未选中")
+    if "CONFIG_USE_APK=y" in lines:
+        raise ValueError("JZ02 V10 需要 opkg，当前选择了 APK")
+
+
+def required_packages(router, runtime):
+    packages = {"opkg"}
+    if router:
+        packages.update(ROUTER, {"kmod-nf-tproxy"})
+    if runtime:
+        packages.update(RUNTIME, {"libffi", "python3-cffi", "python3-base"})
+    packages.update(os.getenv("JZ02_EXTRA_PACKAGES", "").split())
+    return packages
+
+
 def kernel_config(config):
     # Fail closed if the upstream starts computing the version or adds a subtarget override.
     makefile = (PLATFORM / "Makefile").read_text()
@@ -86,7 +106,7 @@ def check_python(metadata):
     versions = re.findall(r"^Package: python3-base\n(?:(?!Package:)[^\n]+\n)*?Version: (\d+)\.(\d+)\b",
                           metadata, re.M)
     if len(versions) != 1:
-        raise ValueError("无法确认 python3-base 的版本，请核对 tmp/.packageinfo 与软件源")
+        raise ValueError("无法确认 python3-base 的版本，请核对软件包元数据")
     if tuple(map(int, versions[0])) < (3, 10):
         raise ValueError("猫熊运行依赖需要 Python 3.10 及以上")
 
@@ -106,16 +126,11 @@ def check_sources(config):
 
 def main():
     config = CONFIG.read_text()
-    check_target(config)
     router = os.getenv("BYPASS_ROUTER") == "true"
     runtime = os.getenv("MAOXIONG_RUNTIME") == "true"
-    packages = (ROUTER if router else set()) | (RUNTIME if runtime else set())
     if sys.argv[1:] == ["check"]:
-        if router:
-            packages.add("kmod-nf-tproxy")
-        if runtime:
-            packages.update({"libffi", "python3-cffi"})
-        packages.update(os.getenv("JZ02_EXTRA_PACKAGES", "").split())
+        check_image_target(config)
+        packages = required_packages(router, runtime)
         metadata = Path("tmp/.packageinfo").read_text()
         check_sources(config)
         check_packages(config, packages, metadata)
@@ -123,6 +138,8 @@ def main():
             check_python(metadata)
         print(f"JZ02 V10 已核对 {len(packages)} 个选定包及关键依赖")
         return
+    check_target(config)
+    packages = (ROUTER if router else set()) | (RUNTIME if runtime else set())
     if len(sys.argv) == 3 and sys.argv[1] == "extras":
         extras = sys.argv[2].split()
         if any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", name) for name in extras):

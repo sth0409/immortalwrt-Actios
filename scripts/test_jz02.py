@@ -43,9 +43,12 @@ class WorkflowTests(unittest.TestCase):
                         with self.subTest(profile=config.stem, router=router, runtime=runtime):
                             summary.write_text("")
                             result = run_step("options", ROOT, PROFILE=config.stem, BYPASS_ROUTER=router,
-                                              MAOXIONG_RUNTIME=runtime, GITHUB_STEP_SUMMARY=str(summary))
+                                              MAOXIONG_RUNTIME=runtime, GITHUB_STEP_SUMMARY=str(summary),
+                                              GITHUB_ENV=str(Path(tmp) / "env"))
                             if config.stem == "jz02v10" or router == runtime == "false":
                                 self.assertEqual(result.returncode, 0, result.stderr)
+                                suffix = ("-router" if router == "true" else "") + ("-runtime" if runtime == "true" else "")
+                                self.assertEqual((Path(tmp) / "env").read_text().splitlines()[-1], "JZ02_VARIANT=" + suffix)
                                 self.assertIn(f"{config.stem} · 旁路由增强 {router} · 猫熊运行依赖 {runtime}",
                                               summary.read_text())
                             else:
@@ -258,7 +261,7 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("kmod-nf-tproxy 需要 =y，找不到原包名", result.stderr)
         self.assertIn("libffi 需要 =y，软件源中缺少", result.stderr)
         self.config.write_text(self.config.read_text().replace("python3-cffi=m", "python3-cffi=y")
-                               + "CONFIG_PACKAGE_kmod-nf-tproxy=y\nCONFIG_PACKAGE_libffi=y\n")
+                               + "CONFIG_PACKAGE_kmod-nf-tproxy=y\nCONFIG_PACKAGE_libffi=y\nCONFIG_PACKAGE_python3-base=y\n")
         feeds = self.root / "files/etc/opkg/distfeeds.conf"
         feeds.parent.mkdir(parents=True)
         shutil.copy(ROOT / "files/etc/opkg/distfeeds.conf", feeds)
@@ -300,7 +303,7 @@ class ConfigTests(unittest.TestCase):
     def test_resolved_python_version_and_user_packages_after_defconfig(self):
         self.prepare(runtime="true")
         with self.config.open("a") as f:
-            f.write("\nCONFIG_PACKAGE_python3-cffi=y\nCONFIG_PACKAGE_kmod-nf-tproxy=y\nCONFIG_PACKAGE_libffi=y\n")
+            f.write("\nCONFIG_PACKAGE_python3-cffi=y\nCONFIG_PACKAGE_kmod-nf-tproxy=y\nCONFIG_PACKAGE_libffi=y\nCONFIG_PACKAGE_python3-base=y\n")
         info = self.root / "tmp/.packageinfo"
         info.parent.mkdir()
         info.write_text("Package: python3-base\nPackage: other\nVersion: 3.11.1\n")
