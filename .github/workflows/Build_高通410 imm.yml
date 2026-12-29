@@ -38,6 +38,14 @@ on:
           - lkiuyu/immortalwrt
         default: lkiuyu/immortalwrt
         required: true
+      bypass_router:
+        description: 'JZ02 V10 · 旁路由增强支持（IPv4 策略路由和 fw4）'
+        type: boolean
+        default: false
+      maoxiong_runtime:
+        description: 'JZ02 V10 · 预装猫熊运行依赖（不含插件）'
+        type: boolean
+        default: false
       custom_hash:
         description: ' ↓ 指定 hash（默认不用填写）↓ '
         required: false
@@ -50,15 +58,17 @@ on:
         type: string
 
 env:
-  REPO_URL: https://github.com/${{ github.event.inputs.upstream }}
+  PROFILE: ${{ inputs.profile || 'ufi003' }}
+  BYPASS_ROUTER: ${{ github.event.inputs.bypass_router || 'false' }}
+  MAOXIONG_RUNTIME: ${{ github.event.inputs.maoxiong_runtime || 'false' }}
+  REPO_URL: https://github.com/${{ inputs.upstream || 'lkiuyu/immortalwrt' }}
   REPO_BRANCH: master
   FEEDS_CONF: feeds.conf.default
-  CONFIG_FILE: ${{ format('config/{0}.config', github.event.inputs.profile) }}
   DIY_P1_SH: diy-part1.sh
   DIY_P2_SH: diy-part2.sh
   UPLOAD_BIN_DIR: false
   UPLOAD_FIRMWARE: true
-  UPLOAD_RELEASE: true
+  UPLOAD_RELEASE: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
   TZ: Asia/Shanghai
 
 jobs:
@@ -70,6 +80,24 @@ jobs:
     steps:
     - name: 🚀 编译 (Build)
       uses: actions/checkout@main
+
+    - name: 检查机型和可选构建参数
+      id: options
+      run: |
+        [[ "$PROFILE" =~ ^[a-z0-9]+$ && -f "config/$PROFILE.config" ]] || {
+          echo "::error::未找到目标机型配置"
+          exit 1
+        }
+        case "$BYPASS_ROUTER:$MAOXIONG_RUNTIME" in
+          false:false) ;;
+          true:false|false:true|true:true)
+            if [[ "$PROFILE" != jz02v10 ]]; then
+              echo "::error::旁路由增强与猫熊运行依赖目前仅支持 jz02v10，请关闭选项或更换机型"
+              exit 1
+            fi ;;
+          *) echo "::error::构建选项必须为 true 或 false"; exit 1 ;;
+        esac
+        echo "机型 $PROFILE · 旁路由增强 $BYPASS_ROUTER · 猫熊运行依赖 $MAOXIONG_RUNTIME" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Show hardware info
       run: |
@@ -128,9 +156,14 @@ jobs:
 
     - name: 读取锁定的上游 hash (Read locked upstream hash)
       id: lock
+      env:
+        CUSTOM_HASH: ${{ inputs.custom_hash }}
       run: |
-        CUSTOM_HASH="${{ github.event.inputs.custom_hash }}"
         LOCK_FILE="upstream_lock.txt"
+        if [[ "$CUSTOM_HASH" == *$'\n'* || "$CUSTOM_HASH" == *$'\r'* ]]; then
+          echo "::error::上游提交号不能包含换行"
+          exit 1
+        fi
         if [ -n "$CUSTOM_HASH" ]; then
           echo "locked_hash=$CUSTOM_HASH" >> $GITHUB_OUTPUT
           echo "使用用户指定 hash: $CUSTOM_HASH"
@@ -145,11 +178,14 @@ jobs:
 
     - name: Clone source code
       working-directory: /mnt
+      env:
+        LOCKED_HASH: ${{ steps.lock.outputs.locked_hash }}
       run: |
-        df -hT $PWD
-        git clone $REPO_URL -b $REPO_BRANCH openwrt
-        if [ -n "${{ steps.lock.outputs.locked_hash }}" ]; then
-          cd openwrt && git checkout ${{ steps.lock.outputs.locked_hash }}
+        df -hT "$PWD"
+        git clone "$REPO_URL" -b "$REPO_BRANCH" openwrt
+        if [ -n "$LOCKED_HASH" ]; then
+          commit=$(git -C openwrt rev-parse --verify --end-of-options "$LOCKED_HASH^{commit}")
+          git -C openwrt checkout --detach "$commit"
         fi
         ln -sf /mnt/openwrt $GITHUB_WORKSPACE/openwrt
 
@@ -162,11 +198,31 @@ jobs:
         [ -e $FEEDS_CONF ] && mv $FEEDS_CONF openwrt/feeds.conf.default
         chmod +x $DIY_P1_SH
         cd openwrt
-        $GITHUB_WORKSPACE/$DIY_P1_SH
-        
+        "$GITHUB_WORKSPACE/$DIY_P1_SH"
+        # 对照构建可复用基线产物中的 feeds.lock，包含 DIY 添加的源。
+        if [[ "$PROFILE" == jz02v10 && -s "$GITHUB_WORKSPACE/feeds.lock" ]]; then
+          cp "$GITHUB_WORKSPACE/feeds.lock" feeds.conf.default
+        fi
 
     - name: Update feeds
       run: cd openwrt && ./scripts/feeds update -a
+
+    - name: 记录源码和软件源版本
+      id: revisions
+      working-directory: openwrt
+      shell: bash
+      run: |
+        git rev-parse HEAD > source.commit
+        ./scripts/feeds list -s -f > feeds.lock
+        {
+          echo
+          echo '### 实际构建版本'
+          echo
+          echo "| 来源 | 提交 |"
+          echo "|---|---|"
+          echo "| ImmortalWrt | $(cat source.commit) |"
+          ./scripts/feeds list -s -d ' ' | awk '{print "| " $1 " | " $3 " |"}'
+        } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Remove conflicting packages from smpackage
       run: |
@@ -179,7 +235,7 @@ jobs:
     - name: Load custom configuration
       run: |
         [ -e files ] && mv files openwrt/files
-        [ -e $CONFIG_FILE ] && mv $CONFIG_FILE openwrt/.config
+        cp "config/$PROFILE.config" openwrt/.config
         chmod +x $DIY_P2_SH
         cd openwrt
         $GITHUB_WORKSPACE/$DIY_P2_SH
@@ -271,6 +327,8 @@ jobs:
        path: |
          ${{ github.workspace }}/openwrt/.config
          ${{ github.workspace }}/openwrt/feeds.conf.default
+         ${{ github.workspace }}/openwrt/source.commit
+         ${{ github.workspace }}/openwrt/feeds.lock
        include-hidden-files: true
 
 
@@ -307,11 +365,10 @@ jobs:
 
     - name: Organize files
       id: organize
-      if: env.UPLOAD_FIRMWARE == 'true' && !cancelled()
+      if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outputs.status == 'success'
       run: |
         cd openwrt/bin/targets/*/*
         rm -rf packages
-        PROFILE=${{ github.event.inputs.profile }}
 
         # 创建刷机包目录并打包 zip
         mkdir -p flash_package
@@ -353,9 +410,8 @@ jobs:
 
     - name: Generate release tag
       id: tag
-      if: env.UPLOAD_RELEASE == 'true' && !cancelled()
+      if: env.UPLOAD_RELEASE == 'true' && steps.organize.outputs.status == 'success'
       run: |
-        PROFILE=${{ github.event.inputs.profile }}
         # 提取用户设置的 IP 和主机名
         RAW='${{ inputs.extra_packages }}'
         CUSTOM_IP=$(echo "$RAW" | grep -oP '(?<=__ip__)[^,\s]+' || true)
@@ -417,7 +473,7 @@ jobs:
         prerelease: false
 
     - name: Delete old workflow runs via GitHub API
-      if: always()
+      if: always() && env.UPLOAD_RELEASE == 'true' && steps.options.outcome == 'success'
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         RETAIN_DAYS: 7
