@@ -14,7 +14,7 @@
 sed -i 's/luci-theme-bootstrap/luci-theme-argon/g' feeds/luci/collections/luci/Makefile 2>/dev/null || true
 
 # The selected device .config is already in the ImmortalWrt working directory.
-if [[ "${BYPASS_ROUTER:-false}" == true ]]; then
+if [[ "${BYPASS_ROUTER:-false}" == true || "${MAOXIONG_RUNTIME:-false}" == true ]]; then
   python3 "$(dirname "$0")/scripts/jz02.py" || exit 1
 fi
 

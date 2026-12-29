@@ -195,13 +195,21 @@ jobs:
 
     - name: Load custom feeds
       run: |
-        [ -e $FEEDS_CONF ] && mv $FEEDS_CONF openwrt/feeds.conf.default
+        custom_feeds=false
+        if [[ -f "$FEEDS_CONF" ]]; then
+          cp "$FEEDS_CONF" openwrt/feeds.conf.default
+          custom_feeds=true
+        fi
         chmod +x $DIY_P1_SH
         cd openwrt
         "$GITHUB_WORKSPACE/$DIY_P1_SH"
         # 对照构建可复用基线产物中的 feeds.lock，包含 DIY 添加的源。
         if [[ "$PROFILE" == jz02v10 && -s "$GITHUB_WORKSPACE/feeds.lock" ]]; then
           cp "$GITHUB_WORKSPACE/feeds.lock" feeds.conf.default
+        elif [[ "$PROFILE" == jz02v10 && "$MAOXIONG_RUNTIME" == true && "$custom_feeds" == false &&
+                "$(git rev-parse HEAD)" == 7fe583d96eabe34efdc2f764a6f413a56e687eca ]]; then
+          # The current packages head expects libffi in core. This older core still needs it from packages.
+          sed -i.bak 's|^src-git packages https://github\.com/immortalwrt/packages\.git$|&^95d9b913a278057ee0f1e5d10fa768d237075a40|' feeds.conf.default
         fi
 
     - name: Update feeds
@@ -238,19 +246,21 @@ jobs:
         cp "config/$PROFILE.config" openwrt/.config
         chmod +x $DIY_P2_SH
         cd openwrt
-        $GITHUB_WORKSPACE/$DIY_P2_SH
+        "$GITHUB_WORKSPACE/$DIY_P2_SH"
 
     - name: Install extra packages
       if: ${{ inputs.extra_packages != '' }}
+      env:
+        EXTRA_PACKAGES: ${{ inputs.extra_packages }}
       run: |
         cd openwrt
         echo "=========================================="
         echo "User requested extra packages:"
-        echo "${{ inputs.extra_packages }}"
+        echo "$EXTRA_PACKAGES"
         echo "=========================================="
 
         # 提取系统设置参数（__ip__ 和 __hostname__ 前缀）
-        RAW='${{ inputs.extra_packages }}'
+        RAW="$EXTRA_PACKAGES"
         CUSTOM_IP=$(echo "$RAW" | grep -oP '(?<=__ip__)[^,\s]+' || true)
         CUSTOM_HOSTNAME=$(echo "$RAW" | grep -oP '(?<=__hostname__)[^,\s]+' || true)
 
@@ -263,17 +273,24 @@ jobs:
         # 应用自定义主机名
         if [ -n "$CUSTOM_HOSTNAME" ]; then
           echo "🏷️ 设置主机名: $CUSTOM_HOSTNAME"
-          sed -i "s/set system\.@system\[0\]\.hostname='ImmortalWrt'/set system.@system[0].hostname='$CUSTOM_HOSTNAME'/" package/base-files/files/bin/config_generate || true
+          sed -E -i "s/(set system\.@system\[(0|-1)\]\.hostname=)'ImmortalWrt'/\1'$CUSTOM_HOSTNAME'/" package/base-files/files/bin/config_generate
           sed -i "s/option hostname 'ImmortalWrt'/option hostname '$CUSTOM_HOSTNAME'/" package/base-files/files/etc/config/system 2>/dev/null || true
         fi
 
         # 过滤掉特殊前缀，只处理真正的包名
-        PACKAGES=$(echo "$RAW" | sed 's/,/ /g' | tr ' ' '\n' | grep -v '^__ip__' | grep -v '^__hostname__' | tr '\n' ' ')
+        PACKAGES=$(printf '%s\n' "$RAW" | tr ',[:space:]' '\n' | awk 'NF && !/^__(ip|hostname)__/ {printf "%s ", $0}')
 
         # 检测是否选了 turboacc，如果选了则先执行安装脚本
         if echo "$PACKAGES" | grep -qw "luci-app-turboacc"; then
           echo "⚡ 检测到 luci-app-turboacc，执行 turboacc 安装脚本..."
           curl -sSL https://raw.githubusercontent.com/mufeng05/turboacc/main/add_turboacc.sh -o add_turboacc.sh && bash add_turboacc.sh || echo "⚠️ turboacc 脚本执行失败，跳过"
+        fi
+
+        if [[ "$BYPASS_ROUTER" == true || "$MAOXIONG_RUNTIME" == true ]]; then
+          # Merge literal package names with the selected preset before defconfig.
+          python3 "$GITHUB_WORKSPACE/scripts/jz02.py" extras "$PACKAGES"
+          echo "JZ02_EXTRA_PACKAGES=$PACKAGES" >> "$GITHUB_ENV"
+          exit 0
         fi
 
         for pkg in $PACKAGES; do
@@ -301,8 +318,11 @@ jobs:
     - name: Config defconfig
       id: config
       run: |
-       cd openwrt
-       make defconfig
+        cd openwrt
+        make defconfig
+        if [[ "$BYPASS_ROUTER" == true || "$MAOXIONG_RUNTIME" == true ]]; then
+          python3 "$GITHUB_WORKSPACE/scripts/jz02.py" check
+        fi
        
     - name: Download package
       id: package
@@ -401,6 +421,24 @@ jobs:
         echo "FIRMWARE=$PWD/release_files" >> $GITHUB_ENV
         echo "status=success" >> $GITHUB_OUTPUT
 
+    - name: 记录 JZ02 固件体积与软件包清单
+      id: sizes
+      if: env.PROFILE == 'jz02v10' && steps.organize.outputs.status == 'success'
+      run: |
+        cd "$FIRMWARE"
+        {
+          echo
+          echo '### JZ02 V10 对照数据'
+          for file in ../flash_package/{boot,system}.img *.zip; do
+            [[ -f "$file" ]] || continue
+            echo "- $(basename "$file") · $(wc -c < "$file" | tr -d ' ') 字节"
+          done
+          for file in *.manifest; do
+            [[ -f "$file" ]] || continue
+            echo "- $file · $(awk 'NF {n++} END {print n+0}' "$file") 条记录"
+          done
+        } >> "$GITHUB_STEP_SUMMARY"
+
     - name: Upload firmware directory
       uses: actions/upload-artifact@main
       if: steps.organize.outputs.status == 'success' && !cancelled()
@@ -411,9 +449,11 @@ jobs:
     - name: Generate release tag
       id: tag
       if: env.UPLOAD_RELEASE == 'true' && steps.organize.outputs.status == 'success'
+      env:
+        EXTRA_PACKAGES: ${{ inputs.extra_packages }}
       run: |
         # 提取用户设置的 IP 和主机名
-        RAW='${{ inputs.extra_packages }}'
+        RAW="$EXTRA_PACKAGES"
         CUSTOM_IP=$(echo "$RAW" | grep -oP '(?<=__ip__)[^,\s]+' || true)
         CUSTOM_HOSTNAME=$(echo "$RAW" | grep -oP '(?<=__hostname__)[^,\s]+' || true)
         DISPLAY_IP=${CUSTOM_IP:-192.168.1.1}

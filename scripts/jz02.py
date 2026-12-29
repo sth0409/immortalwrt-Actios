@@ -1,4 +1,5 @@
 """Apply the optional JZ02 configuration inside the checked-out ImmortalWrt tree."""
+from difflib import get_close_matches
 import os
 from pathlib import Path
 import re
@@ -8,6 +9,12 @@ CONFIG = Path(".config")
 PLATFORM = Path("target/linux/msm89xx")
 ROUTER = {"firewall4", "nftables-json", "ip-full", "kmod-nft-tproxy", "kmod-nft-nat", "kmod-nft-socket"}
 ROUTING = {"CONFIG_IP_ADVANCED_ROUTER", "CONFIG_IP_MULTIPLE_TABLES"}
+RUNTIME = {
+    "luci-base", "luci-lua-runtime", "rpcd", "jsonfilter", "ca-bundle", "ip-full",
+    "python3-cryptography", "python3-codecs", "python3-ctypes", "python3-yaml",
+    "python3-logging", "python3-urllib", "python3-openssl",
+    "kmod-wcn36xx", "wpad-basic-openssl", "iwinfo", "rpcd-mod-iwinfo",
+}
 
 
 def check_target(config):
@@ -56,18 +63,82 @@ def enable(path, keys):
         path.write_text(updated)
 
 
-def prepare():
+def check_packages(config, required, metadata):
+    lines = set(config.splitlines())
+    missing = {name for name in required if f"CONFIG_PACKAGE_{name}=y" not in lines}
+    if not missing:
+        return
+    available = set(re.findall(r"^Package: (\S+)$", metadata, re.M))
+    errors = []
+    for name in sorted(missing):
+        if name in available:
+            reason = "已定义但未选入镜像，请检查依赖冲突或目标限制"
+        elif similar := get_close_matches(name, available, n=2, cutoff=0.85):
+            reason = "找不到原包名，请核对是否改名，近似包 " + ", ".join(similar)
+        else:
+            reason = "软件源中缺少该包，请核对源码与 feed 版本"
+        errors.append(f"{name} 需要 =y，{reason}")
+    raise ValueError("\n::error::".join(errors))
+
+
+def check_python(metadata):
+    # Use the resolved interpreter package, including when the feed layout is custom.
+    versions = re.findall(r"^Package: python3-base\n(?:(?!Package:)[^\n]+\n)*?Version: (\d+)\.(\d+)\b",
+                          metadata, re.M)
+    if len(versions) != 1:
+        raise ValueError("无法确认 python3-base 的版本，请核对 tmp/.packageinfo 与软件源")
+    if tuple(map(int, versions[0])) < (3, 10):
+        raise ValueError("猫熊运行依赖需要 Python 3.10 及以上")
+
+
+def check_sources(config):
+    feeds = Path("files/etc/opkg/distfeeds.conf")
+    if not feeds.is_file():
+        return
+    urls = re.findall(r"^src(?:/gz)?\s+\S+\s+(\S+)", feeds.read_text(), re.M)
+    if any("/targets/" in url and "/targets/msm89xx/msm8916/" not in url for url in urls):
+        print("::warning::内核源与 msm89xx/msm8916 目标不符，请使用同次构建的模块，勿强装其他目标的 kmod")
+    releases = set(re.findall(r"/releases/([^/]+)/packages/", "\n".join(urls)))
+    version = re.search(r'^CONFIG_VERSION_NUMBER="([^"]+)"$', config, re.M)
+    if releases and (not version or releases != {version[1]}):
+        print("::warning::用户态软件源的发行版本与本次构建未确认一致，请核对 distfeeds.conf")
+
+
+def main():
     config = CONFIG.read_text()
     check_target(config)
-    if os.getenv("BYPASS_ROUTER") == "true":
+    router = os.getenv("BYPASS_ROUTER") == "true"
+    runtime = os.getenv("MAOXIONG_RUNTIME") == "true"
+    packages = (ROUTER if router else set()) | (RUNTIME if runtime else set())
+    if sys.argv[1:] == ["check"]:
+        if router:
+            packages.add("kmod-nf-tproxy")
+        if runtime:
+            packages.update({"libffi", "python3-cffi"})
+        packages.update(os.getenv("JZ02_EXTRA_PACKAGES", "").split())
+        metadata = Path("tmp/.packageinfo").read_text()
+        check_sources(config)
+        check_packages(config, packages, metadata)
+        if runtime:
+            check_python(metadata)
+        print(f"JZ02 V10 已核对 {len(packages)} 个选定包及关键依赖")
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "extras":
+        extras = sys.argv[2].split()
+        if any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", name) for name in extras):
+            raise ValueError("额外包名格式不正确，请使用空格或逗号分隔")
+        packages.update(extras)
+    elif len(sys.argv) != 1:
+        raise ValueError("未知的 JZ02 构建步骤")
+    elif router:
         path = kernel_config(config)
         enable(path, ROUTING)
-        enable(CONFIG, {"CONFIG_PACKAGE_" + name for name in ROUTER})
         print(f"JZ02 V10 已设置 IPv4 策略路由和 fw4 组件，板级配置 {path}")
+    enable(CONFIG, {"CONFIG_PACKAGE_" + name for name in packages})
 
 
 if __name__ == "__main__":
     try:
-        prepare()
+        main()
     except (OSError, ValueError) as error:
         sys.exit(f"::error::{error}")
