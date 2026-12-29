@@ -101,7 +101,18 @@ jobs:
         if [[ "$BYPASS_ROUTER" == true ]]; then variant="-router"; fi
         if [[ "$MAOXIONG_RUNTIME" == true ]]; then variant="$variant-runtime"; fi
         echo "JZ02_VARIANT=$variant" >> "$GITHUB_ENV"
-        echo "机型 $PROFILE · 旁路由增强 $BYPASS_ROUTER · 猫熊运行依赖 $MAOXIONG_RUNTIME" >> "$GITHUB_STEP_SUMMARY"
+        {
+          echo "机型 $PROFILE · 旁路由增强 $BYPASS_ROUTER · 猫熊运行依赖 $MAOXIONG_RUNTIME"
+          if [[ "$PROFILE" == jz02v10 ]]; then
+            echo
+            if [[ "$BYPASS_ROUTER" == true ]]; then echo "- 旁路由增强支持 · IPv4 策略路由和 fw4"; fi
+            if [[ "$MAOXIONG_RUNTIME" == true ]]; then echo "- 预装猫熊运行依赖 · Python、LuCI 和无线检测"; fi
+            if [[ "$MAOXIONG_RUNTIME" == true && "$BYPASS_ROUTER" == false ]]; then
+              echo "仅预装依赖时，请先确认内核支持 IPv4 策略路由和 TProxy。"
+            fi
+            echo "使用猫熊还需另行安装通用 IPK。"
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Show hardware info
       run: |

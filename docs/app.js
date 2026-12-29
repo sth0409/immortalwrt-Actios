@@ -35,9 +35,24 @@ const I18N = {
     sys_ip: "管理 IP",
     sys_hostname: "主机名",
     sys_upstream: "上游源码",
+    sys_upstream_default: "lkiuyu/immortalwrt（推荐）",
     sys_hash: "指定 Hash",
     sys_hash_hint: "留空用锁定版本",
     sys_hash_placeholder: "留空即可",
+    bypass_router: "旁路由增强支持",
+    bypass_hint: "启用 IPv4 策略路由和 fw4 透明代理组件。",
+    maoxiong_runtime: "预装猫熊运行依赖",
+    runtime_hint: "预装 Python、LuCI 和无线检测组件。IPK 另装。",
+    sum_bypass_router: "旁路由增强",
+    sum_maoxiong_runtime: "猫熊依赖",
+    bypass_router_on: "开启 · IPv4 策略路由和 fw4",
+    maoxiong_runtime_on: "开启 · Python、LuCI 和无线检测",
+    disabled: "关闭",
+    sum_branch: "编译分支",
+    runtime_only: "仅预装依赖时，请先确认内核支持 IPv4 策略路由和 TProxy。",
+    ipk_note: "使用猫熊还需另行安装通用 IPK。",
+    err_inputs: "该分支的编译工作流不支持这两个 JZ02 选项。请先更新工作流，或在 Actions 选择已适配的分支。未触发编译。",
+    err_dispatch: "工作流拒绝了编译请求，请核对分支和输入参数。未重试其他分支。",
     build_title: "开始编译",
     build_btn: "触发编译",
     footer: '基于 <a href="https://github.com/immortalwrt/immortalwrt" target="_blank">ImmortalWrt</a> · 编译运行在 GitHub Actions · Token 仅存储在你的浏览器本地',
@@ -68,7 +83,7 @@ const I18N = {
     sum_pkgs: "插件包",
     sum_ip: "管理 IP",
     sum_hostname: "主机名",
-    sum_no_pkg: "无（仅默认）",
+    sum_no_pkg: "无额外插件包",
     sum_ip_default: "192.168.1.1（默认）",
     sum_hostname_default: "ImmortalWrt（默认）",
     // status
@@ -121,9 +136,24 @@ const I18N = {
     sys_ip: "Admin IP",
     sys_hostname: "Hostname",
     sys_upstream: "Upstream Repo",
+    sys_upstream_default: "lkiuyu/immortalwrt (recommended)",
     sys_hash: "Specific Hash",
     sys_hash_hint: "Leave empty to use locked version",
     sys_hash_placeholder: "Leave empty",
+    bypass_router: "Bypass router support",
+    bypass_hint: "Enable IPv4 policy routing and fw4 transparent proxy components.",
+    maoxiong_runtime: "Preinstall Maoxiong dependencies",
+    runtime_hint: "Include Python, LuCI and Wi-Fi detection tools. Install the Maoxiong IPK separately.",
+    sum_bypass_router: "Bypass router",
+    sum_maoxiong_runtime: "Maoxiong libs",
+    bypass_router_on: "On · IPv4 policy routing and fw4",
+    maoxiong_runtime_on: "On · Python, LuCI and Wi-Fi tools",
+    disabled: "Off",
+    sum_branch: "Build branch",
+    runtime_only: "With dependencies alone, check that the kernel supports IPv4 policy routing and TProxy.",
+    ipk_note: "Install the universal IPK separately to use Maoxiong.",
+    err_inputs: "This workflow does not support the JZ02 options. Update it or select a compatible branch in Actions. No build started.",
+    err_dispatch: "The workflow rejected the request. Check the branch and inputs. No other branch was tried.",
     build_title: "Start Build",
     build_btn: "Trigger Build",
     footer: 'Based on <a href="https://github.com/immortalwrt/immortalwrt" target="_blank">ImmortalWrt</a> · Builds run on GitHub Actions · Token stored in your browser only',
@@ -151,7 +181,7 @@ const I18N = {
     sum_pkgs: "Packages",
     sum_ip: "Admin IP",
     sum_hostname: "Hostname",
-    sum_no_pkg: "None (defaults only)",
+    sum_no_pkg: "No extra packages",
     sum_ip_default: "192.168.1.1 (default)",
     sum_hostname_default: "ImmortalWrt (default)",
     err_fill: "Please fill in repository and Token",
@@ -466,7 +496,8 @@ const PLUGIN_CATEGORIES = [
 // ============================================================
 let selectedDevice  = "ufi003";
 let selectedPlugins = new Set();
-let isVerified      = false;
+let verifiedBranch  = "";
+let submitting      = false;
 let currentLang     = "zh";
 let currentTheme    = "light";
 
@@ -577,6 +608,7 @@ function renderDevices() {
           ? `${d.name}<span class="chip-badge">${t("device_recommended")}</span>`
           : d.name;
         chip.addEventListener("click", () => {
+          if (selectedDevice !== d.id && !submitting) document.getElementById("build-status").replaceChildren();
           selectedDevice = d.id;
           document.querySelectorAll(".device-chip").forEach(c => c.classList.remove("selected"));
           chip.classList.add("selected");
@@ -681,19 +713,51 @@ function filterPlugins(query) {
 // ============================================================
 // Build Summary
 // ============================================================
+function jz02Options() {
+  if (selectedDevice !== "jz02v10") return null;
+  return {
+    bypass_router: document.getElementById("bypass-router").checked,
+    maoxiong_runtime: document.getElementById("maoxiong-runtime").checked
+  };
+}
+
 function updateBuildSummary() {
-  const allPkgs  = [...selectedPlugins, ...getCustomPackages()];
-  const device   = DEVICES.find(d => d.id === selectedDevice);
-  const ip       = document.getElementById("sys-ip").value.trim();
-  const hostname = document.getElementById("sys-hostname").value.trim();
+  const options = jz02Options();
+  const controls = document.getElementById("jz02-options");
+  controls.hidden = !options;
+  if (!options) controls.querySelectorAll("input").forEach(input => { input.checked = false; });
 
-  document.getElementById("build-summary").innerHTML = `
-    <div class="row"><span class="label">${t("sum_device")}</span><span class="value">${device ? device.name : selectedDevice}</span></div>
-    <div class="row"><span class="label">${t("sum_pkgs")}</span><span class="value ${allPkgs.length ? "" : "empty"}">${allPkgs.length ? allPkgs.join(", ") : t("sum_no_pkg")}</span></div>
-    <div class="row"><span class="label">${t("sum_ip")}</span><span class="value ${ip ? "" : "empty"}">${ip || t("sum_ip_default")}</span></div>
-    <div class="row"><span class="label">${t("sum_hostname")}</span><span class="value ${hostname ? "" : "empty"}">${hostname || t("sum_hostname_default")}</span></div>`;
+  const summary = document.getElementById("build-summary");
+  summary.replaceChildren();
+  function row(label, value, fallback) {
+    const item = document.createElement("div");
+    item.className = "row";
+    const key = document.createElement("span");
+    key.className = "label";
+    key.textContent = t(label);
+    const text = document.createElement("span");
+    text.className = value ? "value" : "value empty";
+    text.textContent = value || t(fallback);
+    item.append(key, text);
+    summary.append(item);
+  }
 
-  document.getElementById("btn-build").disabled = !isVerified;
+  row("sum_device", DEVICES.find(d => d.id === selectedDevice)?.name || selectedDevice);
+  if (verifiedBranch) row("sum_branch", verifiedBranch);
+  row("sum_pkgs", [...selectedPlugins, ...getCustomPackages()].join(", "), "sum_no_pkg");
+  row("sum_ip", document.getElementById("sys-ip").value.trim(), "sum_ip_default");
+  row("sum_hostname", document.getElementById("sys-hostname").value.trim(), "sum_hostname_default");
+  if (options) {
+    for (const [name, enabled] of Object.entries(options)) {
+      row("sum_" + name, t(enabled ? name + "_on" : "disabled"));
+    }
+    const note = document.createElement("div");
+    note.className = "build-note";
+    note.textContent = (options.maoxiong_runtime && !options.bypass_router ? t("runtime_only") + " " : "") + t("ipk_note");
+    summary.append(note);
+  }
+
+  document.getElementById("btn-build").disabled = !verifiedBranch || submitting;
 }
 
 // ============================================================
@@ -734,6 +798,13 @@ function bindEvents() {
 
   // 验证
   document.getElementById("btn-verify").addEventListener("click", verifyAuth);
+  ["repo", "token"].forEach(id => {
+    document.getElementById(id).addEventListener("input", () => {
+      verifiedBranch = "";
+      document.getElementById("auth-status").textContent = "";
+      updateBuildSummary();
+    });
+  });
 
   // 搜索
   document.getElementById("plugin-search").addEventListener("input", e => filterPlugins(e.target.value));
@@ -764,7 +835,7 @@ function bindEvents() {
   });
 
   // 系统设置
-  ["sys-ip", "sys-hostname"].forEach(id => {
+  ["sys-ip", "sys-hostname", "bypass-router", "maoxiong-runtime"].forEach(id => {
     document.getElementById(id).addEventListener("input", updateBuildSummary);
   });
 
@@ -781,7 +852,9 @@ async function verifyAuth() {
   const statusEl = document.getElementById("auth-status");
 
   if (!repo || !token) { setStatus(statusEl, "error", t("err_fill")); return; }
-  if (!repo.includes("/")) { setStatus(statusEl, "error", t("err_repo_fmt")); return; }
+  verifiedBranch = "";
+  updateBuildSummary();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { setStatus(statusEl, "error", t("err_repo_fmt")); return; }
 
   setStatus(statusEl, "loading", t("verifying"));
 
@@ -791,7 +864,10 @@ async function verifyAuth() {
     });
     if (res.status === 200) {
       const data = await res.json();
-      isVerified = true;
+      if (repo !== document.getElementById("repo").value.trim() ||
+          token !== document.getElementById("token").value.trim()) return;
+      if (!data.default_branch) return setStatus(statusEl, "error", t("err_branch"));
+      verifiedBranch = data.default_branch;
       saveData();
       setStatus(statusEl, "success", `${t("ok_verified")}${data.full_name}（${data.private ? t("private") : t("public")}）`);
       updateBuildSummary();
@@ -808,7 +884,8 @@ async function triggerBuild() {
   const repo     = document.getElementById("repo").value.trim();
   const token    = document.getElementById("token").value.trim();
   const statusEl = document.getElementById("build-status");
-  const buildBtn = document.getElementById("btn-build");
+  const ref = verifiedBranch;
+  if (!ref || submitting) return;
 
   const pkgs     = [...selectedPlugins, ...getCustomPackages()].join(",");
   const ip       = document.getElementById("sys-ip").value.trim();
@@ -817,11 +894,16 @@ async function triggerBuild() {
   const hash     = document.getElementById("sys-hash").value.trim();
 
   const inputs = { profile: selectedDevice, upstream, extra_packages: pkgs, custom_hash: hash, ssh: "false" };
+  const options = jz02Options();
+  if (options) {
+    for (const [name, enabled] of Object.entries(options)) inputs[name] = String(enabled);
+  }
   if (ip)       inputs.extra_packages += (inputs.extra_packages ? "," : "") + `__ip__${ip}`;
   if (hostname) inputs.extra_packages += (inputs.extra_packages ? "," : "") + `__hostname__${hostname}`;
 
   setStatus(statusEl, "loading", t("building"));
-  buildBtn.disabled = true;
+  submitting = true;
+  updateBuildSummary();
 
   try {
     const wfRes = await fetch(`https://api.github.com/repos/${repo}/actions/workflows`, {
@@ -830,30 +912,38 @@ async function triggerBuild() {
     if (!wfRes.ok) throw new Error(`${t("err_wf_list")}${wfRes.status}）`);
 
     const wfData   = await wfRes.json();
-    const workflow = wfData.workflows.find(w => w.path.includes("Build_高通410 imm"));
+    const workflow = wfData.workflows.find(w => w.path === ".github/workflows/Build_高通410 imm.yml");
     if (!workflow) throw new Error(t("err_no_wf"));
 
-    const dispatch = async (ref) => fetch(
+    // A validation error must never cause a second dispatch to another branch.
+    const res = await fetch(
       `https://api.github.com/repos/${repo}/actions/workflows/${workflow.id}/dispatches`,
       { method: "POST",
         headers: { "Authorization": `token ${token}`, "Accept": "application/vnd.github.v3+json", "Content-Type": "application/json" },
         body: JSON.stringify({ ref, inputs }) }
     );
 
-    let res = await dispatch("main");
-    if (res.status === 422) res = await dispatch("master");
-
-    if (res.status === 204) {
+    if (res.status === 422) {
+      const detail = await res.text();
+      const unsupported = options && /bypass_router|maoxiong_runtime|unexpected inputs/i.test(detail);
+      const key = unsupported ? "err_inputs" : "err_dispatch";
+      setStatus(statusEl, "error", `❌ <span data-i18n="${key}">${t(key)}</span>`);
+      submitting = false;
+      updateBuildSummary();
+      return;
+    }
+    if (res.ok) {
       const url = `https://github.com/${repo}/actions`;
       setStatus(statusEl, "success", t("ok_built").replace("{url}", url));
       // 触发成功后恢复按钮，允许用户再次触发
-      setTimeout(() => { buildBtn.disabled = false; }, 3000);
+      setTimeout(() => { submitting = false; updateBuildSummary(); }, 3000);
     } else {
       throw new Error(`${t("err_trigger")}${res.status}）`);
     }
   } catch(e) {
     setStatus(statusEl, "error", `❌ ${e.message}`);
-    buildBtn.disabled = false;
+    submitting = false;
+    updateBuildSummary();
   }
 }
 

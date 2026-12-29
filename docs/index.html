@@ -116,13 +116,29 @@
         <div class="inline-field flex2">
           <label data-i18n="sys_upstream">上游源码</label>
           <select id="sys-upstream">
-            <option value="lkiuyu/immortalwrt">lkiuyu/immortalwrt（推荐）</option>
+            <option value="lkiuyu/immortalwrt" data-i18n="sys_upstream_default">lkiuyu/immortalwrt（推荐）</option>
           </select>
         </div>
         <div class="inline-field flex2">
           <label><span data-i18n="sys_hash">指定 Hash</span> <span class="hint-inline" data-i18n="sys_hash_hint">留空用锁定版本</span></label>
           <input type="text" id="sys-hash" data-i18n-placeholder="sys_hash_placeholder" placeholder="留空即可" />
         </div>
+      </div>
+      <div id="jz02-options" hidden>
+        <label class="jz02-option">
+          <span>
+            <strong data-i18n="bypass_router">旁路由增强支持</strong>
+            <small data-i18n="bypass_hint">启用 IPv4 策略路由和 fw4 透明代理组件。</small>
+          </span>
+          <input type="checkbox" role="switch" id="bypass-router" autocomplete="off" />
+        </label>
+        <label class="jz02-option">
+          <span>
+            <strong data-i18n="maoxiong_runtime">预装猫熊运行依赖</strong>
+            <small data-i18n="runtime_hint">预装 Python、LuCI 和无线检测组件。IPK 另装。</small>
+          </span>
+          <input type="checkbox" role="switch" id="maoxiong-runtime" autocomplete="off" />
+        </label>
       </div>
     </section>
 
@@ -131,7 +147,7 @@
       <h2><span class="step">5</span> <span data-i18n="build_title">开始编译</span></h2>
       <div class="build-summary" id="build-summary"></div>
       <button class="btn-build" id="btn-build" disabled>🚀 <span data-i18n="build_btn">触发编译</span></button>
-      <div id="build-status" class="status-msg"></div>
+      <div id="build-status" class="status-msg" role="status"></div>
     </section>
 
     <footer>

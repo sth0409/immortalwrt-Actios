@@ -51,6 +51,10 @@ class WorkflowTests(unittest.TestCase):
                                 self.assertEqual((Path(tmp) / "env").read_text().splitlines()[-1], "JZ02_VARIANT=" + suffix)
                                 self.assertIn(f"{config.stem} · 旁路由增强 {router} · 猫熊运行依赖 {runtime}",
                                               summary.read_text())
+                                self.assertEqual("通用 IPK" in summary.read_text(), config.stem == "jz02v10")
+                                self.assertEqual("TProxy" in summary.read_text(), runtime == "true" and router == "false")
+                                self.assertEqual("fw4" in summary.read_text(), router == "true")
+                                self.assertEqual("Python" in summary.read_text(), runtime == "true")
                             else:
                                 self.assertNotEqual(result.returncode, 0)
                                 self.assertIn("仅支持 jz02v10", result.stdout)
