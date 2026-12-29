@@ -1,6 +1,6 @@
 # MSM8916 旁路由适配计划 · 首台设备 JZ02 V10
 
-**第 1 阶段已实现**。已增加输入校验、构建摘要和分支试编译保护，内核和依赖增量由第 2、3 阶段接入。
+**第 1、2 阶段已实现**。编译参数、版本记录、分支保护和旁路由增强已接入，猫熊运行依赖由第 3 阶段接入。
 
 目标是让 JZ02 V10 通过 Wi-Fi 连接主路由，USB 只供电。手机仍连主路由的 Wi-Fi，只有手动指定网关和 DNS 的设备使用旁路由。固件提供 IPv4 透明代理能力，可选预装猫熊运行依赖。猫熊 `0.9.0-36` 通用 IPK 单独安装，后续升级插件无需重刷固件。
 
@@ -24,7 +24,7 @@
 | 证据 | 已确认的事实 | 对适配的影响 |
 |---|---|---|
 | [JZ02 配置](../config/jz02v10.config) | 选择了 `aarch64_generic`、opkg、fw4、`nftables-json`、`ip-full`、`kmod-nft-nat` 和 `rpcd-mod-iwinfo`。未显式选中 nft TProxy、socket、LuCI Lua 和所需 Python 组件 | 通用 IPK 的包架构匹配。最终依赖要查构建后的清单 |
-| [上游板级内核配置](https://github.com/lkiuyu/immortalwrt/blob/7fe583d96eabe34efdc2f764a6f413a56e687eca/target/linux/msm89xx/config-6.12#L404) 与 [DIY 脚本](../diy-part2.sh#L16-L21) | 板级配置明确关闭 IPv4 高级路由。现有修复段已注释，按名称搜索还会把关闭行当作已启用 | 要修改实际参与构建的内核配置，并校验最终值 |
+| [上游板级内核配置](https://github.com/lkiuyu/immortalwrt/blob/7fe583d96eabe34efdc2f764a6f413a56e687eca/target/linux/msm89xx/config-6.12#L404) 与 [原版 DIY 脚本](https://github.com/sth0409/immortalwrt-Actios/blob/89e77bc84e0cb4a15fd11c8fb14f91aba808b814/diy-part2.sh#L16-L21) | 板级配置明确关闭 IPv4 高级路由。原版修复段已注释，按名称搜索还会把关闭行当作已启用 | 要修改实际参与构建的内核配置，并校验最终值 |
 | [上游 JZ02 成品 2026.05.31-2335](https://github.com/x7780/immortalwrt-Actios/releases/tag/2026.05.31-2335-jz02v10) | 软件包清单已有 nft TProxy、socket 和 NAT。实读 `boot.img` 的 Linux 6.12.85 配置仍为 `# CONFIG_IP_ADVANCED_ROUTER is not set`，未生成 `CONFIG_IP_MULTIPLE_TABLES=y` | 模块存在仍可能无法接管。此镜像只作对照，不能代替本分支的新构建结果 |
 
 猫熊完整 TProxy 和混合模式都用 UDP TProxy，需要用 IPv4 策略路由把标记流量送回本机表 `20260`。IPv6 多表、IPv4 组播多表和 `ip-full` 都不能补齐缺少的 IPv4 单播策略路由。参见 [Linux 6.12 IPv4 配置依赖](https://github.com/torvalds/linux/blob/v6.12/net/ipv4/Kconfig#L56-L58) 和 [内核 TProxy 文档](https://docs.kernel.org/networking/tproxy.html)。
@@ -47,13 +47,15 @@
 
 ### 第 2 阶段 · 补齐 IPv4 策略路由和 fw4 能力
 
-本阶段涉及 [diy-part2.sh](../diy-part2.sh) 和增强选项对应的增量配置。
+[diy-part2.sh](../diy-part2.sh) 在载入机型配置后调用 [JZ02 配置脚本](../scripts/jz02.py)。未开启选项时保持原有行为。
 
 1. 在本次构建检出的源码中，依据实际目标和内核版本定位板级配置。当前路径为 `target/linux/msm89xx/config-6.12`。遇到路径缺失、版本不明确时停止增强构建，避免批量改写所有 `config-*`。
 2. 将 `CONFIG_IP_ADVANCED_ROUTER` 和 `CONFIG_IP_MULTIPLE_TABLES` 各归一为唯一的 `=y`。已有关闭注释或其他值时替换，缺项时补入，已启用时保持。仅在顶层配置追加未经定义的 `CONFIG_KERNEL_*` 项无法保证生效。
 3. 在 `make defconfig` 前合并所需软件包。保留 `firewall4`、`nftables-json` 和 `ip-full`，明确选择 `kmod-nft-tproxy`、`kmod-nft-nat`，一并提供 `kmod-nft-socket` 供需要 socket 匹配的规则使用。核对自动选入的 `kmod-nf-tproxy` 等依赖。沿用 fw4，保留系统已有规则。
 
 **验收时**用缺项、关闭注释、已开启和重复定义四组样本各执行两次，检查结果一致。两个选项均关闭时，保留原内核设置。增强组合进入第 4 阶段核实真正编进镜像的值。
+
+**本地验证**。使用上文锁定的上游源码，在隔离 ARM64 Linux 环境运行了真实的 `make defconfig`。增强关闭时，结果与同源基线逐字节一致。开启后，`scripts/kconfig.pl` 合并通用和板级配置得到两项 IPv4 设置均为 `y`，`kmod-nf-tproxy` 随 nft TProxy 自动选入。这里验证的是构建配置，最终 Linux 内核和刷机包留待第 4 阶段验证。
 
 ### 第 3 阶段 · 可选预装猫熊运行依赖
 

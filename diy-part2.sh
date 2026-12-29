@@ -13,13 +13,10 @@
 # 修改默认主题为 argon（路径不存在时跳过，不中断编译）
 sed -i 's/luci-theme-bootstrap/luci-theme-argon/g' feeds/luci/collections/luci/Makefile 2>/dev/null || true
 
-# 启用 IPv4 策略路由（直接写入内核 platform config，绕过 make defconfig 的依赖检查）
-# CONFIG_KERNEL_IP_ADVANCED_ROUTER 在 OpenWrt Config.in 中无对应 wrapper，必须用此方式
-#for cfg in target/linux/msm89xx/config-*; do
-#  grep -q 'CONFIG_IP_ADVANCED_ROUTER' "$cfg" || echo 'CONFIG_IP_ADVANCED_ROUTER=y' >> "$cfg"
-#  grep -q 'CONFIG_IP_MULTIPLE_TABLES' "$cfg" || echo 'CONFIG_IP_MULTIPLE_TABLES=y' >> "$cfg"
-#done
-
+# The selected device .config is already in the ImmortalWrt working directory.
+if [[ "${BYPASS_ROUTER:-false}" == true ]]; then
+  python3 "$(dirname "$0")/scripts/jz02.py" || exit 1
+fi
 
 # 临时添加的插件
 # git clone https://github.com/lkiuyu/luci-app-cpu-perf package/luci-app-cpu-perf

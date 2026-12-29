@@ -118,5 +118,77 @@ esac
                 self.assertEqual(conf.read_text() == lock.read_text(), profile == "jz02v10")
 
 
+class ConfigTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.board = self.root / "target/linux/msm89xx"
+        self.target = self.board / "msm8916/target.mk"
+        self.target.parent.mkdir(parents=True)
+        self.target.write_text("SUBTARGET:=msm8916\n")
+        (self.board / "Makefile").write_text("KERNEL_PATCHVER:=6.12\n")
+        self.config = self.root / ".config"
+        shutil.copy(ROOT / "config/jz02v10.config", self.config)
+        self.kernel = self.board / "config-6.12"
+        self.kernel.write_text("# CONFIG_IP_ADVANCED_ROUTER is not set\n")
+        self.other = self.board / "config-6.6"
+        self.other.write_text("# CONFIG_IP_ADVANCED_ROUTER is not set\n")
+
+    def prepare(self, router="true", runtime="false", profile="jz02v10", expect=True):
+        result = subprocess.run(["bash", str(ROOT / "diy-part2.sh")], cwd=self.root,
+                                env={**os.environ, "PROFILE": profile, "BYPASS_ROUTER": router,
+                                     "MAOXIONG_RUNTIME": runtime}, text=True, capture_output=True)
+        self.assertEqual(result.returncode == 0, expect, result.stderr + result.stdout)
+        return result.stderr
+
+    def test_normalize_kernel_values_twice_without_touching_other_versions(self):
+        keys = ["CONFIG_IP_ADVANCED_ROUTER", "CONFIG_IP_MULTIPLE_TABLES"]
+        keep = "CONFIG_IPV6_MULTIPLE_TABLES=y\n# CONFIG_IP_MULTIPLE_TABLES_OTHER is not set\n"
+        for case in ("", "# {} is not set\n", "{}=y\n", "{}=m\n# {} is not set\n{}=n\n{}=y\n"):
+            with self.subTest(case=case):
+                self.kernel.write_text(keep + "".join(case.replace("{}", key) for key in keys))
+                self.prepare()
+                first = self.kernel.read_text()
+                self.assertEqual(first, keep + "".join(k + "=y\n" for k in keys))
+                self.prepare()
+                self.assertEqual(first, self.kernel.read_text())
+                self.assertEqual(self.other.read_text(), "# CONFIG_IP_ADVANCED_ROUTER is not set\n")
+
+    def test_router_packages_do_not_pull_in_client_or_runtime(self):
+        before = self.config.read_text()
+        self.prepare()
+        after = self.config.read_text()
+        for name in ("firewall4", "nftables-json", "ip-full", "kmod-nft-tproxy", "kmod-nft-nat",
+                     "kmod-nft-socket"):
+            self.assertEqual(after.splitlines().count("CONFIG_PACKAGE_" + name + "=y"), 1)
+        self.assertEqual(set(after.splitlines()) - set(before.splitlines()),
+                         {"CONFIG_PACKAGE_kmod-nft-tproxy=y", "CONFIG_PACKAGE_kmod-nft-socket=y"})
+
+    def test_legacy_diy_caller_and_disabled_options_leave_configuration_untouched(self):
+        self.kernel.unlink()
+        before = self.config.read_bytes()
+        self.prepare(router="false")
+        subprocess.run(["bash", str(ROOT / "diy-part2.sh")], cwd=self.root,
+                       env={"PATH": os.environ["PATH"]}, check=True)
+        self.assertEqual(before, self.config.read_bytes())
+        self.assertFalse(self.kernel.exists())
+
+    def test_reject_mismatched_board_and_ambiguous_or_missing_kernel(self):
+        before = self.config.read_bytes()
+        self.assertIn("机型", self.prepare(profile="ufi003", expect=False))
+        shutil.copy(ROOT / "config/ufi003.config", self.config)
+        self.assertIn("机型", self.prepare(expect=False))
+        self.config.write_bytes(before)
+        makefile = self.board / "Makefile"
+        for line in ("", "KERNEL_PATCHVER:=6.6\n", "KERNEL_PATCHVER:=6.12\nKERNEL_PATCHVER:=6.6\n"):
+            makefile.write_text(line)
+            self.assertIn("内核版本", self.prepare(expect=False))
+        makefile.write_text("KERNEL_PATCHVER:=6.12\n")
+        self.kernel.unlink()
+        self.assertIn("板级", self.prepare(expect=False))
+        self.assertEqual(before, self.config.read_bytes())
+
+
 if __name__ == "__main__":
     unittest.main()
