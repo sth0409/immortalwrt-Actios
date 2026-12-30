@@ -1,10 +1,12 @@
 """Local checks for the 410 workflow. Run with Python 3 and PyYAML, without GitHub credentials."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -86,6 +88,35 @@ class WorkflowTests(unittest.TestCase):
                 result = run_step("rust_host", root, GITHUB_WORKSPACE=str(ROOT), GITHUB_STEP_SUMMARY=str(root / "summary"))
                 self.assertEqual(result.returncode == 0, should_skip)
                 self.assertEqual(recipe.read_text(), "custom recipe\n")
+
+    def test_cross_build_patch_requires_both_pinned_recipes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rust = root / "feeds/packages/lang/rust/Makefile"
+            crypto = root / "feeds/packages/lang/python/python-cryptography/Makefile"
+            (root / "feeds.lock").write_text("src-git packages https://github.com/immortalwrt/packages.git^"
+                                              "95d9b913a278057ee0f1e5d10fa768d237075a40\n")
+            script = step("rust_host")["run"]
+            for path, digest in [
+                (rust, "6e428c8832c0d780ae2e434b421bd02e601ceb749b05438df6ba18927993d507"),
+                (crypto, "9b36b9965eff666725eb1d05197dc516d210133face5bf5bd85a3ec8fadbef78"),
+            ]:
+                path.parent.mkdir(parents=True)
+                path.write_text(path.parent.name + "\n")
+                script = script.replace(digest, hashlib.sha256(path.read_bytes()).hexdigest())
+            env = dict(GITHUB_WORKSPACE=str(ROOT), GITHUB_STEP_SUMMARY=str(root / "summary"))
+            with patch.dict(step("rust_host"), run=script):
+                original = crypto.read_bytes()
+                crypto.write_text("other version\n")
+                self.assertNotEqual(run_step("rust_host", root, **env).returncode, 0)
+                self.assertFalse((crypto.parent / "patches").exists())
+                self.assertEqual(rust.read_text(), "rust\n")
+                crypto.write_bytes(original)
+                result = run_step("rust_host", root, **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                name = "001-jz02-cffi-cross-include.patch"
+                self.assertEqual((crypto.parent / "patches" / name).read_bytes(), (ROOT / "scripts" / name).read_bytes())
+                self.assertIn("RUST_COMPONENTS", rust.read_text())
 
     def test_rust_makefile_uses_only_host_staging(self):
         rules = r"""

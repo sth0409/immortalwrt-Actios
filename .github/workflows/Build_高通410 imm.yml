@@ -264,11 +264,17 @@ jobs:
         fi
         recipe=feeds/packages/lang/rust/Makefile
         echo "6e428c8832c0d780ae2e434b421bd02e601ceb749b05438df6ba18927993d507  $recipe" | sha256sum -c -
+        pkg=feeds/packages/lang/python/python-cryptography
+        echo "9b36b9965eff666725eb1d05197dc516d210133face5bf5bd85a3ec8fadbef78  $pkg/Makefile" | sha256sum -c -
+        # Use the target Python headers when the runner also has Python 3.14.
+        mkdir -p "$pkg/patches"
+        cp "$GITHUB_WORKSPACE/scripts/001-jz02-cffi-cross-include.patch" "$pkg/patches/"
         # Keep package metadata and rust-values.mk. Only replace the host bootstrap.
         sed '/^PKG_SOURCE[:_]/d; /^PKG_HASH:/d; /^# Rust-lang has an uninstall script/,$d' "$recipe" > "$recipe.new"
         cat "$GITHUB_WORKSPACE/scripts/jz02-rust.mk" >> "$recipe.new"
         mv "$recipe.new" "$recipe"
         echo "Rust 1.94.0 · 官方 x86_64 工具链和 ARM64 musl 标准库，仅用于编译机" >> "$GITHUB_STEP_SUMMARY"
+        echo "cryptography 46.0.7 · 已引入目标 Python 头文件补丁" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Install feeds
       run: cd openwrt && ./scripts/feeds install -a -f

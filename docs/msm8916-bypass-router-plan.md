@@ -89,6 +89,8 @@
 
 **Rust 构建兼容性**。首次双开构建在 `rust/host` 下载临时 LLVM 包时返回 404。只有 JZ02 开启运行依赖、`packages` 提交为上述 `95d9b913` 且 Rust 配方哈希匹配时，工作流才替换主机编译步骤。[构建规则](../scripts/jz02-rust.mk) 使用 [Rust 1.94.0 官方发行清单](https://static.rust-lang.org/dist/2026-03-05/channel-rust-1.94.0.toml) 中的四个组件，逐个校验 SHA-256 并在编译机上试链接 ARM64 musl 动态库。工具链不随固件安装。
 
+同一构建还校验 `python-cryptography` 配方，给锁定的 `46.0.7` 应用[上游交叉编译修复](https://github.com/immortalwrt/packages/commit/903d8a3d07c2790548b54585dc7b507ac42064e2)。Rust 的 CFFI 构建脚本按 `PYO3_CROSS_LIB_DIR` 定位目标 Python 头文件，避免误用 Ubuntu 同版本头文件。补丁随仓库保存，不增加设备端软件包。后续更新软件源时，若已包含该修复，应移除本地补丁。
+
 ### 第 4 阶段 · 校验镜像并拦截失败的发布
 
 本阶段涉及编译工作流的配置检查、产物整理和发布条件。
