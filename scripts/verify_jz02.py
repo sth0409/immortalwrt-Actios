@@ -74,7 +74,7 @@ def read_outputs():
 
 
 def run(*args):
-    result = subprocess.run(args, capture_output=True)
+    result = subprocess.run(args, capture_output=True, env={**os.environ, "LC_ALL": "C"})
     if result.returncode:
         raise ValueError(f"{args[0]} 执行失败 ({result.returncode}) {result.stderr.decode(errors='replace')[:300]}")
     return result.stdout
@@ -162,6 +162,17 @@ def installed_packages(status):
     return installed, aliases
 
 
+def rootfs_space(stats):
+    # Measure the expanded ext4, excluding space reserved for root.
+    fields = dict(re.findall(r"^(Block count|Reserved block count|Free blocks|Block size):\s+(\d+)\s*$",
+                             stats, re.M))
+    if len(fields) != 4:
+        raise ValueError("无法从 debugfs 核对 ext4 容量与空闲空间")
+    size = int(fields["Block size"])
+    available = max(0, int(fields["Free blocks"]) - int(fields["Reserved block count"]))
+    return {"capacity_bytes": int(fields["Block count"]) * size, "available_bytes": available * size}
+
+
 def check_system(image, manifest, required, modules, report):
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
         fs = Path(tmp) / "system.ext4"
@@ -191,6 +202,9 @@ def check_system(image, manifest, required, modules, report):
             lua = "/usr/lib/lua/luci/dispatcher.lua"
             if not read("cat " + lua).strip():
                 raise ValueError(f"system.img 缺少 Lua 调度器 {lua}")
+        report["rootfs"] = rootfs_space(read("stats").decode(errors="replace"))
+        report["zram_packages"] = {"zram-swap", "kmod-zram"} <= installed.keys()
+        report["compiler_packages"] = sorted({"rust", "rustc", "cargo", "llvm", "clang"} & installed.keys())
         report.update(package_count=len(installed), packages={k: installed[k] for k in sorted(required)},
                       modules=modules)
 

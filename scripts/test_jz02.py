@@ -73,6 +73,51 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("steps.compile.outputs.status == 'success'", step("organize")["if"])
         self.assertNotIn("UPLOAD_RELEASE", step("Upload firmware directory")["if"])
 
+    def test_rust_override_is_scoped_and_rejects_unknown_recipe(self):
+        self.assertIn("env.PROFILE == 'jz02v10'", step("rust_host")["if"])
+        self.assertIn("env.MAOXIONG_RUNTIME == 'true'", step("rust_host")["if"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recipe = root / "feeds/packages/lang/rust/Makefile"
+            recipe.parent.mkdir(parents=True)
+            recipe.write_text("custom recipe\n")
+            for sha, should_skip in [("a" * 40, True), ("95d9b913a278057ee0f1e5d10fa768d237075a40", False)]:
+                (root / "feeds.lock").write_text("src-git packages https://github.com/immortalwrt/packages.git^" + sha + "\n")
+                result = run_step("rust_host", root, GITHUB_WORKSPACE=str(ROOT), GITHUB_STEP_SUMMARY=str(root / "summary"))
+                self.assertEqual(result.returncode == 0, should_skip)
+                self.assertEqual(recipe.read_text(), "custom recipe\n")
+
+    def test_rust_makefile_uses_only_host_staging(self):
+        rules = r"""
+STAGING_DIR := /build/staging
+HOST_BUILD_DIR := /build/work
+DL_DIR := /build/dl
+RUSTC_HOST_ARCH := x86_64-unknown-linux-gnu
+RUSTC_TARGET_ARCH := aarch64-unknown-linux-musl
+define Download
+$$(info $$(component) $$(RUST_SHA256_$$(component)))
+endef
+include scripts/jz02-rust.mk
+check:
+	$(call Host/Prepare)
+	$(call Host/Install)
+"""
+        result = subprocess.run(["make", "-n", "-f", "-", "check"], cwd=ROOT, input=rules,
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.count('--prefix="/build/staging/host"'), 4)
+        self.assertIn("rustc --target aarch64-unknown-linux-musl", result.stdout)
+        self.assertIn("--crate-type cdylib", result.stdout)
+        self.assertEqual(result.stdout.count("sha256sum -c -"), 4)
+        self.assertLess(result.stdout.rindex("sha256sum -c -"), result.stdout.index("tar -xJf"))
+        self.assertNotIn("download-ci-llvm", result.stdout)
+        names = set()
+        for line in result.stdout.splitlines()[:4]:
+            name, digest = line.split()
+            self.assertRegex(digest, "^[a-f0-9]{64}$")
+            names.add(name)
+        self.assertEqual(names, {"rustc-1.94.0-x86_64-unknown-linux-gnu", "cargo-1.94.0-x86_64-unknown-linux-gnu",
+                                 "rust-std-1.94.0-x86_64-unknown-linux-gnu", "rust-std-1.94.0-aarch64-unknown-linux-musl"})
+
     def test_locked_revision_and_custom_override(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "output"

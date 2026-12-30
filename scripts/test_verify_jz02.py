@@ -56,6 +56,9 @@ class ImageTests(unittest.TestCase):
             return b""
         if tool == "debugfs":
             cmd = args[1]
+            if cmd == "stats":
+                return (b"Block count:    262144\nReserved block count:   512\n"
+                        b"Free blocks: 205312\nBlock size: 4096\n")
             if cmd == "cat /usr/lib/opkg/status":
                 return "".join(f"Package: {pkg}\nVersion: {ver}\nStatus: install hold installed\n\n"
                                for pkg, ver in self.installed.items()).encode()
@@ -94,6 +97,8 @@ class ImageTests(unittest.TestCase):
                 self.assertEqual(report["sha256"][path.name], digest)
                 self.assertIn(digest, path.with_suffix(".zip.sha256").read_text())
                 self.assertTrue(report["embedded_config"])
+                self.assertEqual(report["rootfs"], {"capacity_bytes": 1024 << 20, "available_bytes": 800 << 20})
+                self.assertEqual(report["compiler_packages"], [])
                 self.assertEqual(report["feeds"]["packages"], "a" * 40)
                 (v.OUT / "flash_package/system.img").write_bytes(b"wrong")
             else:
@@ -151,6 +156,17 @@ class ImageTests(unittest.TestCase):
         self.system.write_bytes(b"corrupt")
         with self.assertRaisesRegex(ValueError, "system.img.gz SHA-256"):
             v.verify()
+
+    def test_resources_use_installed_packages_and_ext4_stats(self):
+        with self.assertRaisesRegex(ValueError, "debugfs"):
+            v.rootfs_space("Free blocks: 120")
+        for name in ("zram-swap", "kmod-zram", "cargo"):
+            self.installed[name] = self.packages[name] = "1.0"
+        self.prepare()
+        v.verify()
+        report = json.loads((v.OUT / v.REPORT).read_text())
+        self.assertTrue(report["zram_packages"])
+        self.assertEqual(report["compiler_packages"], ["cargo"])
 
     def test_unpinned_git_feed(self):
         Path("feeds.lock").write_text("src-git-full packages https://example.invalid\n")

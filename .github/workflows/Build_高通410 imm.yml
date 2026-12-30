@@ -252,6 +252,24 @@ jobs:
         # 删除 small-package 中与系统冲突的包，避免编译报错（官方推荐操作）
         rm -rf openwrt/feeds/smpackage/{base-files,dnsmasq,firewall*,fullconenat,libnftnl,nftables,ppp,opkg,ucl,upx,vsftpd*,miniupnpd-iptables,wireless-regdb}
 
+    - name: JZ02 使用官方 Rust 1.94.0 编译工具
+      id: rust_host
+      if: env.PROFILE == 'jz02v10' && env.MAOXIONG_RUNTIME == 'true'
+      working-directory: openwrt
+      shell: bash
+      run: |
+        if ! grep -Eq '^src-git(-full)? packages https://github\.com/immortalwrt/packages\.git\^95d9b913a278057ee0f1e5d10fa768d237075a40$' feeds.lock; then
+          echo "保留其他软件源的 Rust 构建规则"
+          exit 0
+        fi
+        recipe=feeds/packages/lang/rust/Makefile
+        echo "6e428c8832c0d780ae2e434b421bd02e601ceb749b05438df6ba18927993d507  $recipe" | sha256sum -c -
+        # Keep package metadata and rust-values.mk. Only replace the host bootstrap.
+        sed '/^PKG_SOURCE[:_]/d; /^PKG_HASH:/d; /^# Rust-lang has an uninstall script/,$d' "$recipe" > "$recipe.new"
+        cat "$GITHUB_WORKSPACE/scripts/jz02-rust.mk" >> "$recipe.new"
+        mv "$recipe.new" "$recipe"
+        echo "Rust 1.94.0 · 官方 x86_64 工具链和 ARM64 musl 标准库，仅用于编译机" >> "$GITHUB_STEP_SUMMARY"
+
     - name: Install feeds
       run: cd openwrt && ./scripts/feeds install -a -f
 
@@ -478,6 +496,11 @@ jobs:
           echo '### JZ02 V10 对照数据'
           if [[ -n "$JZ02_VARIANT" ]]; then
             echo "- 已完成内核和镜像校验，Linux $KERNEL_VER"
+            jq -r '
+              "- ext4 总容量 \(.rootfs.capacity_bytes / 1048576 | floor) MiB，可用 \(.rootfs.available_bytes / 1048576 | floor) MiB（扣除保留块）",
+              "- 包含 zram 组件 · \(.zram_packages)",
+              "- 镜像内 Rust / LLVM 工具包 · \(.compiler_packages | if length > 0 then join(", ") else "无" end)"
+            ' jz02-verification.json
             echo "- 刷机包 SHA-256 $(cut -d ' ' -f 1 ./*.zip.sha256)"
           fi
           for file in ../flash_package/{boot,system}.img *.zip; do
