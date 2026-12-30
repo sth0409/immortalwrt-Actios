@@ -58,7 +58,8 @@ on:
         type: string
 
 env:
-  PROFILE: ${{ inputs.profile || 'ufi003' }}
+  # ImmortalWrt reserves PROFILE for CONFIG_TARGET_PROFILE and the manifest name.
+  OPENSTICK_PROFILE: ${{ inputs.profile || 'ufi003' }}
   BYPASS_ROUTER: ${{ github.event.inputs.bypass_router || 'false' }}
   MAOXIONG_RUNTIME: ${{ github.event.inputs.maoxiong_runtime || 'false' }}
   REPO_URL: https://github.com/${{ inputs.upstream || 'lkiuyu/immortalwrt' }}
@@ -84,14 +85,14 @@ jobs:
     - name: 检查机型和可选构建参数
       id: options
       run: |
-        [[ "$PROFILE" =~ ^[a-z0-9]+$ && -f "config/$PROFILE.config" ]] || {
+        [[ "$OPENSTICK_PROFILE" =~ ^[a-z0-9]+$ && -f "config/$OPENSTICK_PROFILE.config" ]] || {
           echo "::error::未找到目标机型配置"
           exit 1
         }
         case "$BYPASS_ROUTER:$MAOXIONG_RUNTIME" in
           false:false) ;;
           true:false|false:true|true:true)
-            if [[ "$PROFILE" != jz02v10 ]]; then
+            if [[ "$OPENSTICK_PROFILE" != jz02v10 ]]; then
               echo "::error::旁路由增强与猫熊运行依赖目前仅支持 jz02v10，请关闭选项或更换机型"
               exit 1
             fi ;;
@@ -102,8 +103,8 @@ jobs:
         if [[ "$MAOXIONG_RUNTIME" == true ]]; then variant="$variant-runtime"; fi
         echo "JZ02_VARIANT=$variant" >> "$GITHUB_ENV"
         {
-          echo "机型 $PROFILE · 旁路由增强 $BYPASS_ROUTER · 猫熊运行依赖 $MAOXIONG_RUNTIME"
-          if [[ "$PROFILE" == jz02v10 ]]; then
+          echo "机型 $OPENSTICK_PROFILE · 旁路由增强 $BYPASS_ROUTER · 猫熊运行依赖 $MAOXIONG_RUNTIME"
+          if [[ "$OPENSTICK_PROFILE" == jz02v10 ]]; then
             echo
             if [[ "$BYPASS_ROUTER" == true ]]; then echo "- 旁路由增强支持 · IPv4 策略路由和 fw4"; fi
             if [[ "$MAOXIONG_RUNTIME" == true ]]; then echo "- 预装猫熊运行依赖 · Python、LuCI 和无线检测"; fi
@@ -219,9 +220,9 @@ jobs:
         cd openwrt
         "$GITHUB_WORKSPACE/$DIY_P1_SH"
         # 对照构建可复用基线产物中的 feeds.lock，包含 DIY 添加的源。
-        if [[ "$PROFILE" == jz02v10 && -s "$GITHUB_WORKSPACE/feeds.lock" ]]; then
+        if [[ "$OPENSTICK_PROFILE" == jz02v10 && -s "$GITHUB_WORKSPACE/feeds.lock" ]]; then
           cp "$GITHUB_WORKSPACE/feeds.lock" feeds.conf.default
-        elif [[ "$PROFILE" == jz02v10 && "$MAOXIONG_RUNTIME" == true && "$custom_feeds" == false &&
+        elif [[ "$OPENSTICK_PROFILE" == jz02v10 && "$MAOXIONG_RUNTIME" == true && "$custom_feeds" == false &&
                 "$(git rev-parse HEAD)" == 7fe583d96eabe34efdc2f764a6f413a56e687eca ]]; then
           # The current packages head expects libffi in core. This older core still needs it from packages.
           sed -i.bak 's|^src-git packages https://github\.com/immortalwrt/packages\.git$|&^95d9b913a278057ee0f1e5d10fa768d237075a40|' feeds.conf.default
@@ -254,7 +255,7 @@ jobs:
 
     - name: JZ02 使用官方 Rust 1.94.0 编译工具
       id: rust_host
-      if: env.PROFILE == 'jz02v10' && env.MAOXIONG_RUNTIME == 'true'
+      if: env.OPENSTICK_PROFILE == 'jz02v10' && env.MAOXIONG_RUNTIME == 'true'
       working-directory: openwrt
       shell: bash
       run: |
@@ -282,7 +283,7 @@ jobs:
     - name: Load custom configuration
       run: |
         [ -e files ] && mv files openwrt/files
-        cp "config/$PROFILE.config" openwrt/.config
+        cp "config/$OPENSTICK_PROFILE.config" openwrt/.config
         chmod +x $DIY_P2_SH
         cd openwrt
         "$GITHUB_WORKSPACE/$DIY_P2_SH"
@@ -411,6 +412,7 @@ jobs:
       run: |
         if [[ "$BYPASS_ROUTER" == true || "$MAOXIONG_RUNTIME" == true ]]; then
           test -n "$JZ02_VARIANT"
+          ls -1 bin/targets/msm89xx/msm8916/ | tee -a "$RUNNER_TEMP/jz02-check.log"
           python3 "$GITHUB_WORKSPACE/scripts/verify_jz02.py" 2>&1 | tee -a "$RUNNER_TEMP/jz02-check.log"
           KERNEL_VER=$(jq -er .kernel bin/targets/msm89xx/msm8916/jz02-verification.json)
         else
@@ -465,7 +467,7 @@ jobs:
         cp -r "$GITHUB_WORKSPACE/刷机脚本/." flash_package/
         # 确保 bat 文件是 CRLF 换行（Windows 兼容）
         perl -pi -e 's/\r*\n/\r\n/' flash_package/*.bat
-        ZIP_NAME="OpenWrt_${PROFILE}${FILE_DATE}${JZ02_VARIANT}_刷机包.zip"
+        ZIP_NAME="OpenWrt_${OPENSTICK_PROFILE}${FILE_DATE}${JZ02_VARIANT}_刷机包.zip"
         (cd flash_package && zip -r "../$ZIP_NAME" .)
 
         # 整理 release 目录：zip + 单独固件 + 编译信息
@@ -485,7 +487,7 @@ jobs:
         echo "status=success" >> $GITHUB_OUTPUT
 
     - name: 保留 JZ02 校验失败记录
-      if: failure() && env.JZ02_VARIANT != '' && env.PROFILE == 'jz02v10'
+      if: failure() && env.JZ02_VARIANT != '' && env.OPENSTICK_PROFILE == 'jz02v10'
       uses: actions/upload-artifact@main
       with:
         name: jz02-diagnostics${{ env.JZ02_VARIANT }}
@@ -494,7 +496,7 @@ jobs:
 
     - name: 记录 JZ02 固件体积与软件包清单
       id: sizes
-      if: env.PROFILE == 'jz02v10' && steps.organize.outputs.status == 'success'
+      if: env.OPENSTICK_PROFILE == 'jz02v10' && steps.organize.outputs.status == 'success'
       run: |
         cd "$FIRMWARE"
         {
@@ -541,16 +543,16 @@ jobs:
         # 过滤掉特殊前缀，只显示真正的包名
         EXTRA=$(echo "$RAW" | sed 's/,/ /g' | tr ' ' '\n' | grep -v '^__ip__' | grep -v '^__hostname__' | sed '/^$/d')
 
-        echo "release_tag=$(date +"%Y.%m.%d-%H%M")-${PROFILE}${JZ02_VARIANT}" >> $GITHUB_OUTPUT
+        echo "release_tag=$(date +"%Y.%m.%d-%H%M")-${OPENSTICK_PROFILE}${JZ02_VARIANT}" >> $GITHUB_OUTPUT
         touch release.txt
         {
-          echo "## Immortalwrt master分支 高通410系列 · ${PROFILE}"
+          echo "## Immortalwrt master分支 高通410系列 · ${OPENSTICK_PROFILE}"
           echo ""
           echo "| 项目 | 信息 |"
           echo "|------|------|"
           echo "| 编译者 | ${{ github.actor }} |"
-          echo "| 机型 | ${PROFILE} |"
-          if [[ "$PROFILE" == jz02v10 ]]; then
+          echo "| 机型 | ${OPENSTICK_PROFILE} |"
+          if [[ "$OPENSTICK_PROFILE" == jz02v10 ]]; then
             echo "| 旁路由增强 | $BYPASS_ROUTER |"
             echo "| 猫熊运行依赖 | $MAOXIONG_RUNTIME |"
           fi

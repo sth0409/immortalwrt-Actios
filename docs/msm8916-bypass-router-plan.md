@@ -93,7 +93,7 @@
 
 ### 第 4 阶段 · 校验镜像并拦截失败的发布
 
-本阶段涉及编译工作流的配置检查、产物整理和发布条件。
+工作流用 `OPENSTICK_PROFILE` 选择配置文件，避免覆盖 ImmortalWrt 的 Make 变量 `PROFILE`。后者从 `CONFIG_TARGET_PROFILE` 读取 `DEVICE_openstick-jz02v10`，生成与镜像同前缀的 `openstick-jz02v10.manifest` 清单。校验前会记录实际产物文件名。
 
 | 检查点 | 通过条件 |
 |---|---|

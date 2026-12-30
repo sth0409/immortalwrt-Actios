@@ -21,7 +21,7 @@ class ImageTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(tmp.name)
-        env = patch.dict(os.environ, PROFILE="jz02v10", BYPASS_ROUTER="true",
+        env = patch.dict(os.environ, OPENSTICK_PROFILE="jz02v10", BYPASS_ROUTER="true",
                          MAOXIONG_RUNTIME="true", JZ02_EXTRA_PACKAGES="")
         env.start()
         self.addCleanup(env.stop)

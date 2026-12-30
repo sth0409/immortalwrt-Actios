@@ -33,8 +33,25 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(inputs[name]["type"], "boolean")
             self.assertIs(inputs[name]["default"], False)
             self.assertIn(f"github.event.inputs.{name} || 'false'", WORKFLOW["env"][name.upper()])
-        self.assertIn("inputs.profile || 'ufi003'", WORKFLOW["env"]["PROFILE"])
+        self.assertIn("inputs.profile || 'ufi003'", WORKFLOW["env"]["OPENSTICK_PROFILE"])
         self.assertLess(STEPS.index(step("options")), STEPS.index(step("Free Disk Space (Ubuntu)")))
+
+    def test_make_reads_profile_from_target_config(self):
+        # include/target.mk uses ?=, so even an empty exported PROFILE takes precedence.
+        self.assertNotIn("PROFILE", WORKFLOW["env"])
+        self.assertNotIn("PROFILE", WORKFLOW["jobs"]["build"].get("env", {}))
+        env = dict(os.environ, OPENSTICK_PROFILE="jz02v10")
+        env.pop("PROFILE", None)
+        rules = """
+include config/$(OPENSTICK_PROFILE).config
+PROFILE ?= $(subst ",,$(CONFIG_TARGET_PROFILE))
+check:
+	@echo $(subst DEVICE_,,$(PROFILE)).manifest
+"""
+        result = subprocess.run(["make", "-f", "-", "check"], cwd=ROOT, input=rules, env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "openstick-jz02v10.manifest")
 
     def test_all_profiles_and_combinations(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -44,7 +61,7 @@ class WorkflowTests(unittest.TestCase):
                     for runtime in ("true", "false"):
                         with self.subTest(profile=config.stem, router=router, runtime=runtime):
                             summary.write_text("")
-                            result = run_step("options", ROOT, PROFILE=config.stem, BYPASS_ROUTER=router,
+                            result = run_step("options", ROOT, OPENSTICK_PROFILE=config.stem, BYPASS_ROUTER=router,
                                               MAOXIONG_RUNTIME=runtime, GITHUB_STEP_SUMMARY=str(summary),
                                               GITHUB_ENV=str(Path(tmp) / "env"))
                             if config.stem == "jz02v10" or router == runtime == "false":
@@ -62,7 +79,7 @@ class WorkflowTests(unittest.TestCase):
                                 self.assertIn("仅支持 jz02v10", result.stdout)
                                 self.assertFalse(summary.read_text())
             for profile, flag in (("unknown", "false"), ("jz02v10", "yes")):
-                result = run_step("options", ROOT, PROFILE=profile, BYPASS_ROUTER=flag,
+                result = run_step("options", ROOT, OPENSTICK_PROFILE=profile, BYPASS_ROUTER=flag,
                                   MAOXIONG_RUNTIME="false", GITHUB_STEP_SUMMARY=str(summary))
                 self.assertNotEqual(result.returncode, 0)
 
@@ -76,7 +93,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("UPLOAD_RELEASE", step("Upload firmware directory")["if"])
 
     def test_rust_override_is_scoped_and_rejects_unknown_recipe(self):
-        self.assertIn("env.PROFILE == 'jz02v10'", step("rust_host")["if"])
+        self.assertIn("env.OPENSTICK_PROFILE == 'jz02v10'", step("rust_host")["if"])
         self.assertIn("env.MAOXIONG_RUNTIME == 'true'", step("rust_host")["if"])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -196,12 +213,12 @@ esac
                 conf = tree / "feeds.conf.default"
                 conf.write_text("original\n")
                 result = run_step("Load custom feeds", root, GITHUB_WORKSPACE=tmp,
-                                  PROFILE=profile, FEEDS_CONF=conf.name, DIY_P1_SH="diy-part1.sh")
+                                  OPENSTICK_PROFILE=profile, FEEDS_CONF=conf.name, DIY_P1_SH="diy-part1.sh")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(conf.read_text() == lock.read_text(), profile == "jz02v10")
 
     def test_image_summary_uses_actual_unpacked_sizes_and_manifest(self):
-        self.assertIn("env.PROFILE == 'jz02v10'", step("sizes")["if"])
+        self.assertIn("env.OPENSTICK_PROFILE == 'jz02v10'", step("sizes")["if"])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             release = root / "release_files"
@@ -238,7 +255,7 @@ class ConfigTests(unittest.TestCase):
 
     def prepare(self, router="true", runtime="false", profile="jz02v10", expect=True):
         result = subprocess.run(["bash", str(ROOT / "diy-part2.sh")], cwd=self.root,
-                                env={**os.environ, "PROFILE": profile, "BYPASS_ROUTER": router,
+                                env={**os.environ, "OPENSTICK_PROFILE": profile, "BYPASS_ROUTER": router,
                                      "MAOXIONG_RUNTIME": runtime}, text=True, capture_output=True)
         self.assertEqual(result.returncode == 0, expect, result.stderr + result.stdout)
         return result.stderr
@@ -310,7 +327,7 @@ class ConfigTests(unittest.TestCase):
         work = self.root / "openwrt"
         work.mkdir()
         shutil.copy(self.config, work)
-        result = run_step("Install extra packages", self.root, PROFILE="jz02v10",
+        result = run_step("Install extra packages", self.root, OPENSTICK_PROFILE="jz02v10",
                           GITHUB_WORKSPACE=str(ROOT), BYPASS_ROUTER="false", MAOXIONG_RUNTIME="true",
                           GITHUB_ENV=str(self.root / "env"),
                           EXTRA_PACKAGES="python3-codecs,htop,libstdcpp,htop ip-full python3-codecs")
@@ -325,7 +342,7 @@ class ConfigTests(unittest.TestCase):
 
     def check_config(self, extras=""):
         return subprocess.run(["python3", str(ROOT / "scripts/jz02.py"), "check"], cwd=self.root,
-                              env={**os.environ, "PROFILE": "jz02v10", "BYPASS_ROUTER": "true",
+                              env={**os.environ, "OPENSTICK_PROFILE": "jz02v10", "BYPASS_ROUTER": "true",
                                    "MAOXIONG_RUNTIME": "true", "JZ02_EXTRA_PACKAGES": extras},
                               capture_output=True, text=True)
 
@@ -373,7 +390,7 @@ class ConfigTests(unittest.TestCase):
             if custom:
                 (self.root / conf.name).write_text(source)
             result = run_step("Load custom feeds", self.root, PATH=f"{self.root}:{os.environ['PATH']}",
-                              PROFILE="jz02v10", DIY_P1_SH="diy-part1.sh", FEEDS_CONF=conf.name,
+                              OPENSTICK_PROFILE="jz02v10", DIY_P1_SH="diy-part1.sh", FEEDS_CONF=conf.name,
                               TEST_HASH=hash_value, MAOXIONG_RUNTIME=runtime, GITHUB_WORKSPACE=str(self.root))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual("^95d9b913" in conf.read_text(), pinned)

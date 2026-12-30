@@ -24,7 +24,7 @@ def check_target(config):
         'CONFIG_TARGET_PROFILE="DEVICE_openstick-jz02v10"',
         'CONFIG_TARGET_msm89xx_msm8916_DEVICE_openstick-jz02v10=y',
     }
-    if os.getenv("PROFILE") != "jz02v10" or not required.issubset(config.splitlines()):
+    if os.getenv("OPENSTICK_PROFILE") != "jz02v10" or not required.issubset(config.splitlines()):
         raise ValueError("机型与 JZ02 V10 配置不符，停止添加可选组件")
 
 
